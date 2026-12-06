@@ -133,3 +133,43 @@ def test_reuse_ecs_cluster():
         # Finish up
         fc1.close()
         fc2.close()
+
+
+def test_ecs_commands_use_dask_subcommands():
+    from dask_cloudprovider.aws.ecs import Scheduler, Worker
+
+    common = dict(
+        client=lambda service: None,
+        name="n0",
+        cluster_arn="arn:aws:ecs:us-east-1:123:cluster/c1",
+        task_definition_arn="arn:aws:ecs:us-east-1:123:task-definition/td:1",
+        vpc_subnets=[],
+        security_groups=[],
+        fargate=True,
+        environment={},
+        tags={},
+    )
+    sched = Scheduler(port=8786, tls=False, scheduler_timeout="5 minutes", **common)
+    assert sched._overrides["command"][:2] == ["dask", "scheduler"]
+
+    cpu_worker = Worker(
+        scheduler="tcp://10.0.0.1:8786",
+        cpu=1024,
+        mem=4096,
+        gpu=0,
+        nthreads=1,
+        extra_args=[],
+        **common,
+    )
+    assert cpu_worker._overrides["command"][:2] == ["dask", "worker"]
+
+    gpu_worker = Worker(
+        scheduler="tcp://10.0.0.1:8786",
+        cpu=1024,
+        mem=4096,
+        gpu=1,
+        nthreads=1,
+        extra_args=[],
+        **common,
+    )
+    assert gpu_worker._overrides["command"][:1] == ["dask-cuda-worker"]
