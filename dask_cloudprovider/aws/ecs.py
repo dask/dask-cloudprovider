@@ -691,6 +691,14 @@ class ECSCluster(SpecCluster, ConfigMixin):
         mounted in worker tasks. This setting controls whether volumes are also mounted in the scheduler task.
 
         Default ``False``.
+    scheduler_class: type (optional)
+        Custom :class:`Scheduler` subclass to use when creating scheduler tasks.
+
+        Default ``Scheduler``.
+    worker_class: type (optional)
+        Custom :class:`Worker` subclass to use when creating worker tasks.
+
+        Default ``Worker``.
     **kwargs:
         Additional keyword arguments to pass to ``SpecCluster``.
 
@@ -718,6 +726,9 @@ class ECSCluster(SpecCluster, ConfigMixin):
 
     .. _troubleshooting guide: ./troubleshooting.html#invalid-cpu-or-memory
     """
+
+    scheduler_class = Scheduler
+    worker_class = Worker
 
     def __init__(
         self,
@@ -766,8 +777,14 @@ class ECSCluster(SpecCluster, ConfigMixin):
         mount_points=None,
         volumes=None,
         mount_volumes_on_scheduler=False,
+        scheduler_class=None,
+        worker_class=None,
         **kwargs,
     ):
+        if scheduler_class is not None:
+            self.scheduler_class = scheduler_class
+        if worker_class is not None:
+            self.worker_class = worker_class
         self._fargate_scheduler = fargate_scheduler
         self._fargate_workers = fargate_workers
         self._fargate_spot = fargate_spot
@@ -999,8 +1016,11 @@ class ECSCluster(SpecCluster, ConfigMixin):
             **options,
         }
 
-        self.scheduler_spec = {"cls": Scheduler, "options": scheduler_options}
-        self.new_spec = {"cls": Worker, "options": worker_options}
+        self.scheduler_spec = {
+            "cls": self.scheduler_class,
+            "options": scheduler_options,
+        }
+        self.new_spec = {"cls": self.worker_class, "options": worker_options}
         self.worker_spec = {}
         for _ in range(self._n_workers):
             self.worker_spec.update(self.new_worker_spec())

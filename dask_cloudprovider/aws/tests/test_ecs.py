@@ -133,3 +133,80 @@ def test_reuse_ecs_cluster():
         # Finish up
         fc1.close()
         fc2.close()
+
+
+def test_ecs_custom_scheduler_and_worker_classes():
+    from dask_cloudprovider.aws import ECSCluster
+    from dask_cloudprovider.aws.ecs import Scheduler, Worker
+
+    class CustomScheduler(Scheduler):
+        pass
+
+    class CustomWorker(Worker):
+        pass
+
+    class SubclassECSCluster(ECSCluster):
+        scheduler_class = CustomScheduler
+        worker_class = CustomWorker
+
+    mock_client = AsyncMock()
+    mock_client.describe_clusters.return_value = {
+        "clusters": [{"clusterName": "Crunchy"}]
+    }
+    mock_client.list_account_settings.return_value = {"settings": {"value": "enabled"}}
+    mock_client.create_role.return_value = {"Role": {"Arn": "Random"}}
+    mock_client.describe_log_groups.return_value = {"logGroups": []}
+
+    class MockSession:
+        class MockClient:
+            async def __aenter__(self, *args, **kwargs):
+                return mock_client
+
+            async def __aexit__(self, *args, **kwargs):
+                return None
+
+        def create_client(self, *args, **kwargs):
+            return MockSession.MockClient()
+
+    with (
+        mock.patch(
+            "dask_cloudprovider.aws.ecs.get_session", return_value=MockSession()
+        ),
+        mock.patch("distributed.deploy.spec.SpecCluster._start"),
+        mock.patch("weakref.finalize"),
+    ):
+        base = ECSCluster(
+            name="Base",
+            cluster_arn="arn:aws:ecs:us-east-1:123:cluster/Crunchy",
+            vpc="MyNetwork",
+            subnets=["Sub1"],
+            skip_cleanup=True,
+        )
+        assert base.scheduler_spec["cls"] is Scheduler
+        assert base.new_spec["cls"] is Worker
+
+        via_kwargs = ECSCluster(
+            name="CustomKwargs",
+            cluster_arn="arn:aws:ecs:us-east-1:123:cluster/Crunchy",
+            vpc="MyNetwork",
+            subnets=["Sub1"],
+            skip_cleanup=True,
+            scheduler_class=CustomScheduler,
+            worker_class=CustomWorker,
+        )
+        assert via_kwargs.scheduler_spec["cls"] is CustomScheduler
+        assert via_kwargs.new_spec["cls"] is CustomWorker
+
+        via_subclass = SubclassECSCluster(
+            name="CustomSubclass",
+            cluster_arn="arn:aws:ecs:us-east-1:123:cluster/Crunchy",
+            vpc="MyNetwork",
+            subnets=["Sub1"],
+            skip_cleanup=True,
+        )
+        assert via_subclass.scheduler_spec["cls"] is CustomScheduler
+        assert via_subclass.new_spec["cls"] is CustomWorker
+
+        base.close()
+        via_kwargs.close()
+        via_subclass.close()
