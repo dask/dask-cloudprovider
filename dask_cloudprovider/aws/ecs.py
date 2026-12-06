@@ -385,7 +385,8 @@ class Scheduler(Task):
         self.task_type = "scheduler"
         self._overrides = {
             "command": [
-                "dask-scheduler",
+                "dask",
+                "scheduler",
                 "--idle-timeout",
                 scheduler_timeout,
             ]
@@ -434,8 +435,8 @@ class Worker(Task):
         self._gpu = gpu
         self._nthreads = nthreads
         self._overrides = {
-            "command": [
-                "dask-cuda-worker" if self._gpu else "dask-worker",
+            "command": (["dask-cuda-worker"] if self._gpu else ["dask", "worker"])
+            + [
                 self.scheduler,
                 "--name",
                 str(self.name),
@@ -1223,7 +1224,8 @@ class ECSCluster(SpecCluster, ConfigMixin):
                         "memoryReservation": self._scheduler_mem,
                         "essential": True,
                         "command": [
-                            "dask-scheduler",
+                            "dask",
+                            "scheduler",
                             "--idle-timeout",
                             self._scheduler_timeout,
                         ]
@@ -1297,8 +1299,12 @@ class ECSCluster(SpecCluster, ConfigMixin):
                         "memoryReservation": self._worker_mem,
                         "resourceRequirements": resource_requirements,
                         "essential": True,
-                        "command": [
-                            "dask-cuda-worker" if self._worker_gpu else "dask-worker",
+                        "command": (
+                            ["dask-cuda-worker"]
+                            if self._worker_gpu
+                            else ["dask", "worker"]
+                        )
+                        + [
                             "--nthreads",
                             "{}".format(
                                 max(int(self._worker_cpu / 1024), 1)
