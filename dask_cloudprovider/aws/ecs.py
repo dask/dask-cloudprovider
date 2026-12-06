@@ -169,22 +169,27 @@ class Task:
         return response["value"] == "enabled"
 
     async def _update_task(self):
+        timeout = Timeout(
+            60, f"Unable to describe task {self.task_arn} after 60 seconds"
+        )
         async with self._client("ecs") as ecs:
             wait_duration = 1
-            while True:
+            while timeout.run():
                 try:
-                    [self.task] = (
-                        await ecs.describe_tasks(
-                            cluster=self.cluster_arn, tasks=[self.task_arn]
-                        )
-                    )["tasks"]
+                    response = await ecs.describe_tasks(
+                        cluster=self.cluster_arn, tasks=[self.task_arn]
+                    )
                 except ClientError as e:
                     if e.response["Error"]["Code"] == "ThrottlingException":
+                        timeout.set_exception(e)
                         wait_duration = min(wait_duration * 2, 20)
                     else:
                         raise
                 else:
-                    break
+                    if response.get("tasks"):
+                        [self.task] = response["tasks"]
+                        break
+                    timeout.set_exception(RuntimeError(response))
                 await asyncio.sleep(wait_duration)
 
     async def _task_is_running(self):

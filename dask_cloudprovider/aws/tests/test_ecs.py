@@ -133,3 +133,102 @@ def test_reuse_ecs_cluster():
         # Finish up
         fc1.close()
         fc2.close()
+
+
+@pytest.mark.asyncio
+async def test_update_task_retries_on_empty_tasks():
+    from dask_cloudprovider.aws.ecs import Task
+
+    mock_ecs = AsyncMock()
+    expected_task = {
+        "taskArn": "arn:aws:ecs:us-east-1:123:task/t1",
+        "lastStatus": "RUNNING",
+    }
+    mock_ecs.describe_tasks.side_effect = [
+        {
+            "tasks": [],
+            "failures": [{"arn": expected_task["taskArn"], "reason": "MISSING"}],
+        },
+        {"tasks": [expected_task], "failures": []},
+    ]
+
+    class MockClientCtx:
+        async def __aenter__(self):
+            return mock_ecs
+
+        async def __aexit__(self, *args):
+            return None
+
+    task = Task(
+        client=lambda service: MockClientCtx(),
+        name="scheduler",
+        cluster_arn="arn:aws:ecs:us-east-1:123:cluster/c1",
+        task_definition_arn="arn:aws:ecs:us-east-1:123:task-definition/td:1",
+        vpc_subnets=[],
+        security_groups=[],
+        fargate=True,
+        environment={},
+        tags={},
+    )
+    task.task_arn = expected_task["taskArn"]
+
+    with mock.patch(
+        "dask_cloudprovider.aws.ecs.asyncio.sleep", new_callable=AsyncMock
+    ) as sleep:
+        await task._update_task()
+
+    assert task.task == expected_task
+    assert mock_ecs.describe_tasks.call_count == 2
+    sleep.assert_awaited_once_with(1)
+
+
+@pytest.mark.asyncio
+async def test_update_task_raises_runtime_error_when_tasks_stay_empty():
+    from dask_cloudprovider.aws.ecs import Task
+    from dask_cloudprovider.utils.timeout import Timeout
+
+    empty_response = {
+        "tasks": [],
+        "failures": [{"arn": "arn:aws:ecs:us-east-1:123:task/t1", "reason": "MISSING"}],
+    }
+    mock_ecs = AsyncMock()
+    mock_ecs.describe_tasks.return_value = empty_response
+
+    class MockClientCtx:
+        async def __aenter__(self):
+            return mock_ecs
+
+        async def __aexit__(self, *args):
+            return None
+
+    task = Task(
+        client=lambda service: MockClientCtx(),
+        name="scheduler",
+        cluster_arn="arn:aws:ecs:us-east-1:123:cluster/c1",
+        task_definition_arn="arn:aws:ecs:us-east-1:123:task-definition/td:1",
+        vpc_subnets=[],
+        security_groups=[],
+        fargate=True,
+        environment={},
+        tags={},
+    )
+    task.task_arn = "arn:aws:ecs:us-east-1:123:task/t1"
+
+    real_timeout = Timeout(0, "timed out")
+    calls = 0
+
+    def bounded_run():
+        nonlocal calls
+        calls += 1
+        if calls <= 2:
+            return True
+        raise real_timeout.exception
+
+    real_timeout.run = bounded_run
+
+    with (
+        mock.patch("dask_cloudprovider.aws.ecs.Timeout", return_value=real_timeout),
+        mock.patch("dask_cloudprovider.aws.ecs.asyncio.sleep", new_callable=AsyncMock),
+        pytest.raises(RuntimeError, match="MISSING"),
+    ):
+        await task._update_task()
